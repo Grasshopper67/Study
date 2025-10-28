@@ -2,49 +2,50 @@
 <html>
 <head>
 <meta charset="utf-8" />
-<title>Mini — Grow a Garden (clone-like)</title>
+<title>Mini 3D — Grow a Garden (three.js)</title>
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <style>
   :root{--bg:#0f1113;--panel:#121317;--accent:#23bf6e;--muted:#bfc7d0}
   html,body{height:100%;margin:0;font-family:Inter,Arial,Helvetica,sans-serif;background:var(--bg);color:#eaeaea}
-  .wrap{display:flex;gap:12px;padding:12px}
-  #gameWrap{background:linear-gradient(#6a9,#4a7);padding:8px;border-radius:10px;box-shadow:0 8px 20px rgba(0,0,0,0.6)}
-  canvas{display:block;border:4px solid #111;background:linear-gradient(#6a9,#4a7);border-radius:6px}
-  #ui{width:320px}
+  .wrap{display:flex;gap:12px;padding:12px;align-items:flex-start}
+  #canvasWrap{border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,0.6);overflow:hidden;background:#7ec}
+  canvas{display:block}
+  #ui{width:340px}
   .panel{background:var(--panel);padding:12px;border-radius:10px;margin-bottom:12px;box-shadow:0 6px 18px rgba(0,0,0,0.6)}
   h3{margin:0 0 8px 0}
   .row{display:flex;gap:8px;align-items:center}
   button{background:var(--accent);border:none;padding:8px 10px;border-radius:8px;color:#022;font-weight:700;cursor:pointer}
   button:disabled{opacity:.5;cursor:default}
-  .muted{color:var(--muted);font-size:0.9rem}
-  .gridInfo{display:flex;flex-direction:column;gap:6px}
-  .seedBtn{display:flex;align-items:center;gap:8px;padding:6px;border-radius:8px;background:rgba(255,255,255,0.02);cursor:pointer}
+  .seedBtn{display:flex;align-items:center;gap:12px;padding:6px;border-radius:8px;background:rgba(255,255,255,0.02);cursor:pointer;justify-content:space-between}
   .selected{outline:2px solid rgba(255,255,255,0.06)}
   .small{font-size:0.9rem;color:var(--muted)}
   .center{text-align:center}
-  .meter{height:10px;background:rgba(255,255,255,0.06);border-radius:999px;overflow:hidden}
-  .meter > div{height:100%;}
+  #renderer { width: 880px; height: 560px; display:block; }
   footer{color:var(--muted);font-size:0.85rem;margin-top:8px;text-align:center}
+  /* responsive */
+  @media (max-width:1100px){
+    .wrap{flex-direction:column;align-items:center}
+    #renderer{width:760px;height:480px}
+    #ui{width:95%}
+  }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <div id="gameWrap">
-    <canvas id="game" width="800" height="560"></canvas>
-    <div class="small center" style="margin-top:6px">Click a seed in the panel, then click a tile to plant. Use Water / Fertilize / Harvest.</div>
+  <div id="canvasWrap">
+    <canvas id="renderer"></canvas>
+    <div class="small center" style="padding:8px">Click a seed, then click a square to plant. Rotate camera with mouse (drag) and zoom with wheel.</div>
   </div>
 
   <div id="ui">
     <div class="panel">
-      <h3>Garden</h3>
+      <h3>3D Garden</h3>
       <div class="row">
         <div style="flex:1">
           <div><strong>Coins:</strong> <span id="coins">50</span></div>
-          <div class="small">Wave-free, relaxed farming</div>
+          <div class="small">A simple 3D garden — planting, watering, fertilizing, harvesting.</div>
         </div>
-        <div>
-          <button id="startTicks">Start</button>
-        </div>
+        <div><button id="startBtn">Start</button></div>
       </div>
     </div>
 
@@ -60,81 +61,154 @@
         <button id="fertBtn">Fertilize</button>
         <button id="harvestBtn">Harvest</button>
       </div>
-      <div class="small">Water: needs for growth. Fertilize: one-time speed boost for a plant. Harvest mature plants for coins.</div>
-    </div>
-
-    <div class="panel">
-      <h4>Upgrades</h4>
-      <div class="row" style="margin-bottom:8px">
-        <button id="buyWaterCan">Buy Better Watering Can (cost 150)</button>
-      </div>
-      <div class="muted">Watering can increases water efficiency (reduces water cost when using water action).</div>
+      <div class="small">Use water to grow plants. Fertilize temporarily speeds growth.</div>
     </div>
 
     <div class="panel">
       <h4>Selected Tile</h4>
       <div id="tileInfo" class="small">Click a tile to see details.</div>
-    </div>
-
-    <div class="panel">
-      <h4>Tips</h4>
-      <div class="small">
-        - Different seeds grow at different speeds & pay differently.<br>
-        - Keep plants watered each tick so they progress.<br>
-        - Fertilize to give +growth% for a short time.<br>
+      <div style="margin-top:8px;display:flex;gap:8px;">
+        <button id="removeBtn" style="background:#ff6b6b;color:#fff;">Remove</button>
       </div>
     </div>
 
-    <footer>Made for you — Mini Grow-a-Garden</footer>
+    <footer>3D mini garden — built with three.js</footer>
   </div>
 </div>
 
+<!-- three.js and controls from CDN -->
+<script src="https://unpkg.com/three@0.152.2/build/three.min.js"></script>
+<script src="https://unpkg.com/three@0.152.2/examples/js/controls/OrbitControls.js"></script>
+
 <script>
 (() => {
-  // Canvas + grid
-  const canvas = document.getElementById('game');
-  const ctx = canvas.getContext('2d');
-  const TILE = 56; // tile size
-  const COLS = 12; // grid columns
-  const ROWS = 8;  // grid rows
-  const GRID_X = 8, GRID_Y = 8;
-  const WIDTH = COLS * TILE;
-  const HEIGHT = ROWS * TILE;
+  // --- Basic scene setup
+  const canvas = document.getElementById('renderer');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setSize(canvas.clientWidth || 880, canvas.clientHeight || 560, false);
 
-  // game state
-  let coins = 50;
-  let waterUses = 5; // water actions available
-  let waterCanLevel = 1; // upgrade reduces water cost
-  let placingSeedKey = null; // selected seed to plant
-  let selectedTile = null; // {r,c}
-  let running = false;
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x7ccaa6);
 
-  // define seed types
-  const SEEDS = {
-    carrot: { name:'Carrot', color:'#ffb86b', cost:5, growTime:12, sell:12, needsWater:true },
-    tomato: { name:'Tomato', color:'#ff6b6b', cost:10, growTime:20, sell:28, needsWater:true },
-    pumpkin:{ name:'Pumpkin', color:'#ff9fb3', cost:18, growTime:36, sell:60, needsWater:true },
-    lettuce:{ name:'Lettuce', color:'#b2ff9e', cost:7, growTime:14, sell:16, needsWater:true }
-  };
+  const camera = new THREE.PerspectiveCamera(45, (canvas.clientWidth||880) / (canvas.clientHeight||560), 0.1, 2000);
+  camera.position.set(0, 120, 240);
+  camera.lookAt(0,0,0);
 
-  // grid tiles: null or plant object
-  // plant: {seedKey, age, stage, water, fertilizerTimer, plantedAtTick, pausedDeadFlag}
-  const grid = [];
-  for(let r=0;r<ROWS;r++){
-    grid[r] = [];
-    for(let c=0;c<COLS;c++){
-      grid[r][c] = { plant: null };
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.target.set(0, 0, 0);
+  controls.enableDamping = true;
+  controls.minDistance = 60;
+  controls.maxDistance = 600;
+  controls.maxPolarAngle = Math.PI * 0.8;
+
+  // lights
+  const ambient = new THREE.HemisphereLight(0xffffff, 0x444444, 0.9);
+  scene.add(ambient);
+  const dir = new THREE.DirectionalLight(0xffffff, 0.6);
+  dir.position.set(50, 100, 50);
+  scene.add(dir);
+
+  // --- Garden grid parameters (similar feel to 2D)
+  const COLS = 12, ROWS = 8;
+  const TILE_SIZE = 12; // world units
+  const gridOffsetX = -((COLS * TILE_SIZE) / 2) + TILE_SIZE/2;
+  const gridOffsetZ = -((ROWS * TILE_SIZE) / 2) + TILE_SIZE/2;
+
+  // ground plane
+  const groundGeo = new THREE.PlaneGeometry(COLS * TILE_SIZE + 10, ROWS * TILE_SIZE + 10);
+  const groundMat = new THREE.MeshStandardMaterial({ color: 0x6b8b3b });
+  const ground = new THREE.Mesh(groundGeo, groundMat);
+  ground.rotation.x = -Math.PI/2;
+  ground.position.y = -0.5;
+  scene.add(ground);
+
+  // tile group to hold clickable tiles
+  const tileGroup = new THREE.Group();
+  scene.add(tileGroup);
+
+  // material variants
+  const soilMat = new THREE.MeshStandardMaterial({ color: 0x6f5f3d });
+  const tileOutlineMat = new THREE.LineBasicMaterial({ color: 0x000000, linewidth: 1 });
+
+  // data structures for tiles & plants
+  const tiles = []; // 2D array
+  for (let r=0;r<ROWS;r++){
+    tiles[r] = [];
+    for (let c=0;c<COLS;c++){
+      const x = gridOffsetX + c * TILE_SIZE;
+      const z = gridOffsetZ + r * TILE_SIZE;
+      const g = new THREE.BoxGeometry(TILE_SIZE - 1, 0.2, TILE_SIZE - 1);
+      const m = new THREE.Mesh(g, soilMat);
+      m.position.set(x, 0, z);
+      tileGroup.add(m);
+
+      // outline
+      const edges = new THREE.EdgesGeometry(g);
+      const outline = new THREE.LineSegments(edges, tileOutlineMat);
+      outline.position.copy(m.position);
+      tileGroup.add(outline);
+
+      tiles[r][c] = { mesh: m, plant: null, r, c };
     }
   }
 
-  // ticks & time
-  let last = performance.now();
-  let tickTimer = 0;
-  let tickInterval = 1000; // 1 second per tick
-  let totalTicks = 0;
+  // helper: world position for tile center
+  function tileCenterPos(r,c){
+    const x = gridOffsetX + c * TILE_SIZE;
+    const z = gridOffsetZ + r * TILE_SIZE;
+    return new THREE.Vector3(x, 0, z);
+  }
 
-  // pests: spawn occasionally, eat plant progress
-  const pests = []; // {x,y,life,progress}
+  // --- Seeds definitions (colors and stats)
+  const SEEDS = {
+    carrot: { name: 'Carrot', color: 0xffb86b, cost:5, growTime:12, sell:12 },
+    tomato: { name: 'Tomato', color: 0xff6b6b, cost:10, growTime:20, sell:28 },
+    pumpkin: { name: 'Pumpkin', color: 0xff9fb3, cost:18, growTime:36, sell:60 },
+    lettuce: { name: 'Lettuce', color: 0xb2ff9e, cost:7, growTime:14, sell:16 }
+  };
+
+  // --- Plant representation
+  // each plant: { seedKey, age, stage, watered, fertilizer, model (Group), dead }
+  function makePlantModel(seedKey){
+    // simple plant: stem and canopy
+    const seed = SEEDS[seedKey];
+    const group = new THREE.Group();
+
+    // stem
+    const stemGeo = new THREE.CylinderGeometry(0.6, 0.8, 6, 8);
+    const stemMat = new THREE.MeshStandardMaterial({ color: 0x2e8b57 });
+    const stem = new THREE.Mesh(stemGeo, stemMat);
+    stem.position.y = 3;
+    group.add(stem);
+
+    // canopy (sphere)
+    const canopyGeo = new THREE.SphereGeometry(3.5, 12, 10);
+    const canopyMat = new THREE.MeshStandardMaterial({ color: seed.color });
+    const canopy = new THREE.Mesh(canopyGeo, canopyMat);
+    canopy.position.y = 7;
+    group.add(canopy);
+
+    // small seed indicator (when very young)
+    const seedGeo = new THREE.SphereGeometry(1.1, 8, 8);
+    const seedMat = new THREE.MeshStandardMaterial({ color: seed.color });
+    const seedMesh = new THREE.Mesh(seedGeo, seedMat);
+    seedMesh.position.y = 1.2;
+    group.add(seedMesh);
+
+    // start tiny
+    group.scale.setScalar(0.05);
+    return { group, parts: { stem, canopy, seedMesh } };
+  }
+
+  // --- Game state variables (UI, economy)
+  let coins = 50;
+  let waterUses = 5;
+  let selectedSeedKey = null;
+  let selectedTile = null;
+  let running = false;
+  let totalTicks = 0;
+  const pests = [];
 
   // UI elements
   const coinsEl = document.getElementById('coins');
@@ -144,321 +218,410 @@
   const fertBtn = document.getElementById('fertBtn');
   const harvestBtn = document.getElementById('harvestBtn');
   const tileInfoEl = document.getElementById('tileInfo');
-  const startBtn = document.getElementById('startTicks');
-  const buyWaterCanBtn = document.getElementById('buyWaterCan');
+  const startBtn = document.getElementById('startBtn');
+  const removeBtn = document.getElementById('removeBtn');
 
-  // init seed list UI
+  // build seed UI
   function buildSeedUI(){
     seedListEl.innerHTML = '';
     Object.entries(SEEDS).forEach(([key, s])=>{
       const div = document.createElement('div');
       div.className = 'seedBtn';
-      div.style.justifyContent = 'space-between';
-      div.innerHTML = `<div style="display:flex;gap:8px;align-items:center"><div style="width:18px;height:18px;border-radius:4px;background:${s.color}"></div><div><b>${s.name}</b><div class="small">Cost ${s.cost} • Price ${s.sell}</div></div></div><div style="display:flex;gap:8px"><button data-key="${key}">Buy</button></div>`;
+      div.innerHTML = `<div style="display:flex;gap:10px;align-items:center">
+          <div style="width:18px;height:18px;border-radius:4px;background:${'#' + s.color.toString(16).padStart(6,'0')}"></div>
+          <div><b>${s.name}</b><div class="small">Buy: ${s.cost} • Sell: ${s.sell}</div></div></div>
+        <div><button data-key="${key}">Buy</button></div>`;
       seedListEl.appendChild(div);
-
       div.querySelector('button').onclick = () => {
-        // buy a seed: put into "hand" to plant
-        if (coins >= s.cost) {
-          coins -= s.cost;
-          placingSeedKey = key;
-          updateUI();
-          // highlight selected
-          document.querySelectorAll('.seedBtn').forEach(b=>b.classList.remove('selected'));
-          div.classList.add('selected');
-        } else {
-          alert('Not enough coins to buy that seed.');
-        }
+        if (coins < s.cost) { alert('Not enough coins'); return; }
+        coins -= s.cost;
+        selectedSeedKey = key;
+        // highlight
+        document.querySelectorAll('.seedBtn').forEach(x=>x.classList.remove('selected'));
+        div.classList.add('selected');
+        updateUI();
       };
     });
   }
-
   buildSeedUI();
 
-  // helper: in-grid coords
-  function tileAt(x,y){
-    const c = Math.floor(x / TILE);
-    const r = Math.floor(y / TILE);
-    if(r<0||r>=ROWS||c<0||c>=COLS) return null;
-    return {r,c};
+  // update UI helper
+  function updateUI(){
+    coinsEl.textContent = Math.floor(coins);
+    waterLeftEl.textContent = Math.max(0, Math.floor(waterUses));
+    if(!selectedTile) tileInfoEl.textContent = 'Click a tile to see details.';
+    else {
+      const t = tiles[selectedTile.r][selectedTile.c];
+      if(!t.plant) tileInfoEl.textContent = `Tile (${selectedTile.r}, ${selectedTile.c}) — empty`;
+      else {
+        const p = t.plant;
+        const seed = SEEDS[p.seedKey];
+        tileInfoEl.innerHTML = `<b>${seed.name}</b> — Stage ${p.stage>=3?'Mature':p.stage}<div class="small">Age: ${Math.floor(p.age)}s / ${seed.growTime}s</div>`;
+      }
+    }
   }
 
-  // planting
-  canvas.addEventListener('click',(ev)=>{
-    const rect = canvas.getBoundingClientRect();
-    const mx = ev.clientX - rect.left;
-    const my = ev.clientY - rect.top;
-    const t = tileAt(mx,my);
-    if(!t) return;
-    // if clicked on existing plant -> select
-    if(grid[t.r][t.c].plant){
-      selectedTile = {r:t.r,c:t.c};
-      updateSelectedInfo();
-      return;
-    }
-    // planting
-    if(placingSeedKey){
-      grid[t.r][t.c].plant = {
-        seedKey: placingSeedKey,
-        age: 0,        // seconds of progress
-        stage: 0,      // 0 seed -> 3 mature
-        watered: 0,    // water stored
-        fertilizer: 0, // ticks left of speed boost
-        plantedTick: totalTicks,
-        dead:false
-      };
-      placingSeedKey = null;
-      document.querySelectorAll('.seedBtn').forEach(b=>b.classList.remove('selected'));
-      selectedTile = {r:t.r,c:t.c};
-      updateSelectedInfo();
+  // planting function
+  function plantAt(r,c,seedKey){
+    if(!seedKey) return;
+    const tile = tiles[r][c];
+    if(tile.plant) return;
+    const modelObj = makePlantModel(seedKey);
+    modelObj.group.position.copy(tileCenterPos(r,c));
+    // slight lift so it sits on top of soil
+    modelObj.group.position.y = 0.1;
+    scene.add(modelObj.group);
+
+    const plant = {
+      seedKey,
+      age: 0,
+      stage: 0,
+      watered: 0,
+      fertilizer: 0,
+      model: modelObj,
+      dead: false
+    };
+    tile.plant = plant;
+    selectedSeedKey = null;
+    document.querySelectorAll('.seedBtn').forEach(x=>x.classList.remove('selected'));
+    updateUI();
+  }
+
+  // raycasting for clicks
+  const raycaster = new THREE.Raycaster();
+  const mouse = new THREE.Vector2();
+
+  function onCanvasClick(evt){
+    const rect = renderer.domElement.getBoundingClientRect();
+    mouse.x = ((evt.clientX - rect.left) / rect.width) * 2 - 1;
+    mouse.y = - ((evt.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(mouse, camera);
+
+    // intersect tiles (tile meshes are in tileGroup children)
+    const intersects = raycaster.intersectObjects(tileGroup.children, true);
+    if(intersects.length){
+      // find the parent tile mesh
+      const pick = intersects[0].object;
+      // locate which tile
+      let pickedTile = null;
+      for(let r=0;r<ROWS;r++){
+        for(let c=0;c<COLS;c++){
+          if(tiles[r][c].mesh === pick || tiles[r][c].mesh === pick.parent || tiles[r][c].mesh === pick){
+            pickedTile = {r,c};
+            break;
+          }
+          // also check position match
+          const pos = tileCenterPos(r,c);
+          if(Math.abs(pick.position.x - pos.x) < 0.1 && Math.abs(pick.position.z - pos.z) < 0.1){
+            pickedTile = {r,c};
+            break;
+          }
+        }
+        if(pickedTile) break;
+      }
+      if(!pickedTile) return;
+      // if clicked a tile with plant and not planting, select it
+      const t = tiles[pickedTile.r][pickedTile.c];
+      if(t.plant && !selectedSeedKey){
+        selectedTile = {r:pickedTile.r,c:pickedTile.c};
+        updateUI();
+        return;
+      }
+      // if selectedSeedKey, plant there
+      if(selectedSeedKey){
+        plantAt(pickedTile.r, pickedTile.c, selectedSeedKey);
+        return;
+      }
+      // else select empty tile
+      selectedTile = {r:pickedTile.r,c:pickedTile.c};
       updateUI();
     } else {
-      // empty tile & no seed selected => deselect
+      // clicked empty space -> deselect
       selectedTile = null;
-      updateSelectedInfo();
+      updateUI();
     }
-  });
+  }
 
-  // actions
-  waterBtn.addEventListener('click',()=>{
+  renderer.domElement.addEventListener('pointerdown', onCanvasClick);
+
+  // actions: water, fertilize, harvest
+  document.getElementById('waterBtn').addEventListener('click', () => {
     if(!selectedTile) return alert('Select a planted tile first.');
-    const tile = grid[selectedTile.r][selectedTile.c];
-    if(!tile.plant) return alert('No plant there.');
-    const plant = tile.plant;
-    const cost = Math.max(1, 1 / waterCanLevel); // water cost fractional allowed
-    if(waterUses < cost) return alert('Not enough water uses.');
+    const tile = tiles[selectedTile.r][selectedTile.c];
+    if(!tile.plant) return alert('No plant there');
+    const cost = 1; // cost per water use
+    if(waterUses < cost) return alert('No water uses left');
     waterUses -= cost;
-    plant.watered += 1;
+    tile.plant.watered += 1;
+    // visual: small upward bloom animation
+    tile.plant.model.group.scale.multiplyScalar(1.04);
+    setTimeout(()=>{ if(tile.plant) tile.plant.model.group.scale.multiplyScalar(1/1.04); }, 300);
     updateUI();
   });
 
-  fertBtn.addEventListener('click',()=>{
+  document.getElementById('fertBtn').addEventListener('click', () => {
     if(!selectedTile) return alert('Select a planted tile first.');
-    const tile = grid[selectedTile.r][selectedTile.c];
-    if(!tile.plant) return alert('No plant there.');
-    const plant = tile.plant;
-    if(plant.fertilizer > 0) return alert('Already fertilized.');
-    plant.fertilizer = 6; // seconds of boost
-    updateSelectedInfo();
+    const tile = tiles[selectedTile.r][selectedTile.c];
+    if(!tile.plant) return alert('No plant there');
+    if(tile.plant.fertilizer > 0) return alert('Already fertilized');
+    tile.plant.fertilizer = 6; // in ticks
+    // glow
+    const mesh = tile.plant.model.parts.canopy;
+    const oldEmissive = mesh.material.emissive ? mesh.material.emissive.clone() : new THREE.Color(0x000000);
+    mesh.material.emissive = new THREE.Color(0x222211);
+    setTimeout(()=>{ if(tile.plant) mesh.material.emissive.setHex(0x000000); }, 4000);
+    updateUI();
   });
 
-  harvestBtn.addEventListener('click',()=>{
+  document.getElementById('harvestBtn').addEventListener('click', () => {
     if(!selectedTile) return alert('Select a planted tile first.');
-    const tile = grid[selectedTile.r][selectedTile.c];
-    if(!tile.plant) return alert('No plant there.');
+    const tile = tiles[selectedTile.r][selectedTile.c];
+    if(!tile.plant) return alert('No plant there');
     const plant = tile.plant;
     const seed = SEEDS[plant.seedKey];
-    // mature at stage 3
     if(plant.stage >= 3){
       coins += seed.sell;
-      tile.plant = null;
+      // remove model
+      scene.remove(plant.model.group);
+      tiles[selectedTile.r][selectedTile.c].plant = null;
       selectedTile = null;
       updateUI();
     } else {
-      alert('Not ready to harvest.');
+      alert('Plant not mature yet');
     }
   });
 
-  buyWaterCanBtn.addEventListener('click',()=>{
-    if(coins >= 150 && waterCanLevel === 1){
-      coins -= 150; waterCanLevel = 2; updateUI();
-      buyWaterCanBtn.disabled = true;
-      buyWaterCanBtn.textContent = 'Owned';
-    } else {
-      alert('Not enough coins or already owned.');
+  removeBtn.addEventListener('click', ()=>{
+    if(!selectedTile) return;
+    const t = tiles[selectedTile.r][selectedTile.c];
+    if(t.plant){
+      scene.remove(t.plant.model.group);
+      t.plant = null;
+      selectedTile = null;
+      updateUI();
     }
   });
 
-  startBtn.addEventListener('click',()=>{
+  // start/pause ticks
+  document.getElementById('startBtn').addEventListener('click', ()=>{
     running = !running;
     startBtn.textContent = running ? 'Pause' : 'Start';
   });
 
-  // update UI
-  function updateUI(){
-    coinsEl.textContent = Math.floor(coins);
-    waterLeftEl.textContent = Math.max(0, Math.floor(waterUses));
-    // tile info
-    updateSelectedInfo();
+  // spawn small pests occasionally
+  function spawnPest(){
+    // choose random tile with plant
+    const planted = [];
+    for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++) if(tiles[r][c].plant) planted.push({r,c});
+    if(planted.length === 0) return;
+    const pick = planted[Math.floor(Math.random()*planted.length)];
+    pests.push({ r: pick.r, c: pick.c, life: 6 });
   }
 
-  function updateSelectedInfo(){
-    if(!selectedTile){ tileInfoEl.textContent = 'Click a tile to see details.'; return; }
-    const tile = grid[selectedTile.r][selectedTile.c];
-    if(!tile.plant){ tileInfoEl.textContent = 'Empty.'; return; }
-    const p = tile.plant;
-    const seed = SEEDS[p.seedKey];
-    tileInfoEl.innerHTML = `
-      <div><b>${seed.name}</b> - Stage ${p.stage>=3?'Mature':p.stage}</div>
-      <div class="small">Age: ${Math.floor(p.age)}s / ${seed.growTime}s</div>
-      <div class="small">Watered: ${p.watered}</div>
-      <div class="small">Fertilizer: ${p.fertilizer > 0 ? p.fertilizer+'s left' : 'none'}</div>
-    `;
-  }
-
-  // tick logic: progression each second
+  // tick/logic loop (1 tick per second)
+  let last = performance.now();
+  let tickTimer = 0;
+  const TICK_MS = 1000;
   function tick(){
     totalTicks++;
-    // randomly spawn pests occasionally
-    if(Math.random() < 0.06){
-      const pr = Math.floor(Math.random()*ROWS);
-      const pc = Math.floor(Math.random()*COLS);
-      pests.push({r: pr, c: pc, life: 6});
-    }
+    // random pests
+    if(Math.random() < 0.06) spawnPest();
 
-    // grow each plant if conditions met
+    // process pests
+    pests.forEach(p => { p.life -= 1; });
+
+    // apply growth on plants
     for(let r=0;r<ROWS;r++){
       for(let c=0;c<COLS;c++){
-        const cell = grid[r][c];
+        const cell = tiles[r][c];
         if(!cell.plant) continue;
-        const plant = cell.plant;
-        if(plant.dead) continue;
-        const seed = SEEDS[plant.seedKey];
+        const p = cell.plant;
+        if(p.dead) continue;
 
-        // pest check: if pest on tile, reduce progress
-        const pestAt = pests.find(p=>p.r===r && p.c===c);
-        if(pestAt){
-          // pests reduce growth progress and may eat water
-          plant.age = Math.max(0, plant.age - 0.6);
-          plant.watered = Math.max(0, plant.watered - 0.5);
-          pestAt.life--;
-        } else {
-          // normal growth: needs water each tick to progress, otherwise stagnate
-          let growthIncrement = 1; // base seconds per tick
-          if(seed.needsWater){
-            if(plant.watered >= 1){
-              growthIncrement = 1 + (plant.fertilizer ? 0.7 : 0); // fertilizer speeds growth
-              plant.watered = Math.max(0, plant.watered - (0.5)); // consumption
-            } else {
-              growthIncrement = 0; // no growth without water
-            }
-          }
-          plant.age += growthIncrement;
-          if(plant.fertilizer > 0) plant.fertilizer = Math.max(0, plant.fertilizer - 1);
+        // if a pest is on tile, reduce growth, water
+        const pest = pests.find(x => x.r === r && x.c === c);
+        if(pest){
+          p.age = Math.max(0, p.age - 0.7);
+          p.watered = Math.max(0, p.watered - 0.3);
+          return;
         }
 
-        // update stage using proportion of growTime
-        const progress = plant.age / seed.growTime;
-        const newStage = Math.min(3, Math.floor(progress * 4)); // 0..3
-        plant.stage = newStage;
+        // growth logic: needs water to grow
+        let increment = 1;
+        if(p.watered >= 0.5){
+          increment = 1 + (p.fertilizer > 0 ? 0.7 : 0);
+          p.watered = Math.max(0, p.watered - 0.5);
+        } else {
+          increment = 0; // no progress without enough water
+        }
+        p.age += increment;
+        if(p.fertilizer > 0) p.fertilizer = Math.max(0, p.fertilizer - 1);
 
-        // if somehow negative or too old, cap
-        if(plant.age > seed.growTime * 1.5) plant.age = seed.growTime * 1.5;
+        // stage: proportion of seed's growTime
+        const seed = SEEDS[p.seedKey];
+        let prog = Math.min(1, p.age / seed.growTime);
+        const newStage = Math.min(3, Math.floor(prog * 4));
+        if(newStage !== p.stage){
+          p.stage = newStage;
+          // animate scale to reflect stage
+          const targetScale = 0.2 + 0.3 * newStage + Math.min(0.8, p.age/seed.growTime);
+          // tween-ish
+          const g = p.model.group;
+          new TWEEN.Tween(g.scale).to({ x: targetScale, y: targetScale, z: targetScale }, 300).easing(TWEEN.Easing.Cubic.Out).start();
+        }
+
+        // keep plants within reasonable size
+        const s = Math.min(1.6, 0.1 + 0.5 * p.stage + Math.min(0.9, p.age / (seed.growTime*1.1)));
+        p.model.group.scale.setScalar(s);
       }
     }
 
-    // cleanup pests
+    // remove dead pests
     for(let i=pests.length-1;i>=0;i--){
       if(pests[i].life <= 0) pests.splice(i,1);
     }
 
-    // small passive water recharge
-    if(totalTicks % 8 === 0) waterUses = Math.min(10 + (waterCanLevel-1)*5, waterUses + 1);
+    // water auto-recharge occasionally
+    if(totalTicks % 8 === 0) waterUses = Math.min(10, waterUses + 1);
 
+    // coins / UI update happens elsewhere
     updateUI();
   }
 
-  // drawing
-  function draw(){
-    ctx.clearRect(0,0,canvas.width,canvas.height);
-    // background
-    ctx.fillStyle = '#5c8';
-    ctx.fillRect(0,0,WIDTH,HEIGHT);
+  // we'll use a small animation/tween lib for smooth scaling: minimal TWEEN.js inclusion (very tiny)
+  // include a light-weight tween (we'll implement a trivial tween runner)
+  window.TWEEN = window.TWEEN || { tweens: [], Easing: { Cubic: { Out: t => 1 - Math.pow(1 - t, 3) } } };
+  TWEEN.Tween = function(obj){
+    this.obj = obj; this.props = {}; this.duration = 300; this.onUpdate = ()=>{};
+    this.easing = (t=>t);
+    this.to = (props, dur)=>{ this.props = props; if(dur) this.duration = dur; return this; };
+    this.easing = (fn)=>{ this._easing = fn; return this; };
+    this.start = ()=>{
+      this.startValues = {};
+      for(const k in this.props) this.startValues[k] = obj[k];
+      this.startTime = performance.now();
+      TWEEN.tweens.push(this);
+      return this;
+    };
+    this.update = (t)=>{
+      const elapsed = (t - this.startTime)/this.duration;
+      const p = Math.min(1, elapsed);
+      const eased = (this._easing || (x=>x))(p);
+      for(const k in this.props) obj[k] = this.startValues[k] + (this.props[k] - this.startValues[k]) * eased;
+      if(p===1) return true; else return false;
+    };
+  };
+  TWEEN.tick = (t)=>{ for(let i=TWEEN.tweens.length-1;i>=0;i--){ const done = TWEEN.tweens[i].update(t); if(done) TWEEN.tweens.splice(i,1); } };
 
-    // draw grid tiles
-    for(let r=0;r<ROWS;r++){
-      for(let c=0;c<COLS;c++){
-        const x = c * TILE;
-        const y = r * TILE;
-        // soil base
-        ctx.fillStyle = '#6b4';
-        ctx.fillRect(x+2, y+2, TILE-4, TILE-4);
-        // draw tiling lines
-        ctx.strokeStyle = 'rgba(0,0,0,0.15)'; ctx.strokeRect(x, y, TILE, TILE);
-        // if selected tile, highlight
-        if(selectedTile && selectedTile.r===r && selectedTile.c===c){
-          ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 3;
-          ctx.strokeRect(x+4, y+4, TILE-8, TILE-8);
-          ctx.lineWidth = 1;
-        }
+  // animation loop
+  let prev = performance.now();
+  function animate(now){
+    const dt = now - prev;
+    prev = now;
+    controls.update();
+    TWEEN.tick(now);
 
-        // plant draw
-        const cell = grid[r][c];
-        if(cell.plant){
-          const p = cell.plant;
-          const seed = SEEDS[p.seedKey];
-          // stage visuals
-          const centerX = x + TILE/2;
-          const centerY = y + TILE/2 + 6;
-          // draw stem/leaf
-          ctx.fillStyle = seed.color;
-          const size = 8 + p.stage*6 + Math.min(10, p.age/3);
-          ctx.beginPath(); ctx.ellipse(centerX, centerY, size, size*0.6, 0, 0, Math.PI*2); ctx.fill();
-          // overlay small progress meter
-          const w = TILE - 12;
-          const prog = Math.min(1, p.age / SEEDS[p.seedKey].growTime);
-          ctx.fillStyle = 'rgba(0,0,0,0.35)';
-          ctx.fillRect(x + 6, y + TILE - 12, w, 6);
-          ctx.fillStyle = 'rgba(75,255,158,0.9)';
-          ctx.fillRect(x + 6, y + TILE - 12, w * prog, 6);
-          // fertilizer glow
-          if(p.fertilizer > 0){
-            ctx.strokeStyle = 'rgba(255,240,120,0.6)'; ctx.beginPath(); ctx.ellipse(centerX, centerY, size+6, size*0.8+6, 0, 0, Math.PI*2); ctx.stroke();
-          }
-        }
-      }
-    }
-
-    // draw pests as small bugs
-    pests.forEach(p=>{
-      const x = p.c * TILE + TILE/2;
-      const y = p.r * TILE + TILE/2;
-      ctx.fillStyle = '#222';
-      ctx.beginPath(); ctx.ellipse(x, y, 6, 4, 0, 0, Math.PI*2); ctx.fill();
-      ctx.fillStyle = '#f55'; ctx.fillRect(x-6, y-10, 12*(p.life/6), 3);
-    });
-
-    // draw HUD overlays
-    ctx.fillStyle = 'rgba(0,0,0,0.25)';
-    ctx.fillRect(WIDTH,0, canvas.width - WIDTH, canvas.height);
-
-  }
-
-  // main loop
-  function loop(now){
-    const dt = now - last;
-    last = now;
     if(running){
       tickTimer += dt;
-      while(tickTimer >= tickInterval){
-        tickTimer -= tickInterval;
+      while(tickTimer >= TICK_MS){
+        tickTimer -= TICK_MS;
         tick();
       }
     }
-    draw();
-    requestAnimationFrame(loop);
-  }
-  requestAnimationFrame(loop);
 
-  // initial UI update
+    // draw pests as small billboards (simple)
+    // clear previous pest visuals
+    // (for simplicity we do not add separate meshes per pest; pests are baked into minimal visuals)
+    drawPests();
+
+    renderer.render(scene, camera);
+    requestAnimationFrame(animate);
+  }
+
+  // simple pest visuals handler: show small sprites quickly
+  const pestGroup = new THREE.Group(); scene.add(pestGroup);
+  function drawPests(){
+    // cleanup
+    while(pestGroup.children.length) pestGroup.remove(pestGroup.children[0]);
+    pests.forEach(p=>{
+      const pos = tileCenterPos(p.r, p.c);
+      const bugGeo = new THREE.SphereGeometry(1.1, 6, 6);
+      const bug = new THREE.Mesh(bugGeo, new THREE.MeshStandardMaterial({ color: 0x111111 }));
+      bug.position.set(pos.x, 2.8 + Math.sin(performance.now()/200 + p.r)*0.4, pos.z);
+      pestGroup.add(bug);
+    });
+  }
+
+  // initial render and resize handling
+  function onWindowResize(){
+    const w = Math.max(760, Math.min(window.innerWidth - 380, 880));
+    const h = Math.max(420, Math.min(window.innerHeight - 160, 560));
+    renderer.setSize(w, h, false);
+    camera.aspect = w/h;
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener('resize', onWindowResize);
+  onWindowResize();
+
+  // raycast tiles to get r,c using world position mapping
+  function worldToTile(x,z){
+    const c = Math.round((x - gridOffsetX) / TILE_SIZE);
+    const r = Math.round((z - gridOffsetZ) / TILE_SIZE);
+    if(r<0||r>=ROWS||c<0||c>=COLS) return null;
+    return {r,c};
+  }
+
+  // hook up mouse clicks on canvas: we used pointerdown earlier -> but need mapping to world
+  renderer.domElement.addEventListener('pointerdown', (ev)=>{
+    // pointer down handled above in onCanvasClick
+    // ensuring pointer lock not interfering
+  });
+
+  // seed purchase via UI already wired; need update loop for coins/water display
+  function mainUpdateLoop(){
+    // sync waterUses display
+    waterLeftEl.textContent = Math.floor(waterUses);
+    coinsEl.textContent = Math.floor(coins);
+    requestAnimationFrame(mainUpdateLoop);
+  }
+  mainUpdateLoop();
+
+  // start animation
+  requestAnimationFrame(animate);
+
+  // update UI start
   updateUI();
 
-  // keyboard shortcuts
-  window.addEventListener('keydown', e=>{
-    if(e.key === 'h') {
-      // harvest all mature
+  // make the tile clicking work using our previously defined onCanvasClick:
+  renderer.domElement.addEventListener('pointerdown', onCanvasClick);
+
+  // small helper: plant prefill for demo
+  // no auto-plant; user buys seeds and plants
+
+  // expose plantAt for console debugging
+  window.__plantAt = plantAt;
+
+  // keyboard shortcut: H harvest all mature
+  window.addEventListener('keydown', (e)=>{
+    if(e.key === 'h' || e.key === 'H'){
       let gained = 0;
       for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
-        const cell = grid[r][c];
+        const cell = tiles[r][c];
         if(cell.plant && cell.plant.stage >= 3){
-          const seed = SEEDS[cell.plant.seedKey];
-          gained += seed.sell;
-          grid[r][c].plant = null;
+          gained += SEEDS[cell.plant.seedKey].sell;
+          scene.remove(cell.plant.model.group);
+          cell.plant = null;
         }
       }
-      if(gained>0){ coins += gained; updateUI(); alert('Harvested all mature plants for ' + gained + ' coins'); }
+      if(gained) { coins += gained; updateUI(); alert('Harvested all mature plants for ' + gained + ' coins'); }
     }
   });
+
+  // initial UI state
+  updateUI();
+
+  // slight auto-resize refresh to fit canvas element size
+  setTimeout(()=>onWindowResize(), 100);
 
 })();
 </script>
