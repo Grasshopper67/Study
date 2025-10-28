@@ -1,0 +1,466 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Mini — Grow a Garden (clone-like)</title>
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<style>
+  :root{--bg:#0f1113;--panel:#121317;--accent:#23bf6e;--muted:#bfc7d0}
+  html,body{height:100%;margin:0;font-family:Inter,Arial,Helvetica,sans-serif;background:var(--bg);color:#eaeaea}
+  .wrap{display:flex;gap:12px;padding:12px}
+  #gameWrap{background:linear-gradient(#6a9,#4a7);padding:8px;border-radius:10px;box-shadow:0 8px 20px rgba(0,0,0,0.6)}
+  canvas{display:block;border:4px solid #111;background:linear-gradient(#6a9,#4a7);border-radius:6px}
+  #ui{width:320px}
+  .panel{background:var(--panel);padding:12px;border-radius:10px;margin-bottom:12px;box-shadow:0 6px 18px rgba(0,0,0,0.6)}
+  h3{margin:0 0 8px 0}
+  .row{display:flex;gap:8px;align-items:center}
+  button{background:var(--accent);border:none;padding:8px 10px;border-radius:8px;color:#022;font-weight:700;cursor:pointer}
+  button:disabled{opacity:.5;cursor:default}
+  .muted{color:var(--muted);font-size:0.9rem}
+  .gridInfo{display:flex;flex-direction:column;gap:6px}
+  .seedBtn{display:flex;align-items:center;gap:8px;padding:6px;border-radius:8px;background:rgba(255,255,255,0.02);cursor:pointer}
+  .selected{outline:2px solid rgba(255,255,255,0.06)}
+  .small{font-size:0.9rem;color:var(--muted)}
+  .center{text-align:center}
+  .meter{height:10px;background:rgba(255,255,255,0.06);border-radius:999px;overflow:hidden}
+  .meter > div{height:100%;}
+  footer{color:var(--muted);font-size:0.85rem;margin-top:8px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="gameWrap">
+    <canvas id="game" width="800" height="560"></canvas>
+    <div class="small center" style="margin-top:6px">Click a seed in the panel, then click a tile to plant. Use Water / Fertilize / Harvest.</div>
+  </div>
+
+  <div id="ui">
+    <div class="panel">
+      <h3>Garden</h3>
+      <div class="row">
+        <div style="flex:1">
+          <div><strong>Coins:</strong> <span id="coins">50</span></div>
+          <div class="small">Wave-free, relaxed farming</div>
+        </div>
+        <div>
+          <button id="startTicks">Start</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h4>Seeds</h4>
+      <div id="seedList" style="display:flex;flex-direction:column;gap:8px"></div>
+    </div>
+
+    <div class="panel">
+      <h4>Actions</h4>
+      <div class="row" style="margin-bottom:8px">
+        <button id="waterBtn">Water (<span id="waterLeft">5</span>)</button>
+        <button id="fertBtn">Fertilize</button>
+        <button id="harvestBtn">Harvest</button>
+      </div>
+      <div class="small">Water: needs for growth. Fertilize: one-time speed boost for a plant. Harvest mature plants for coins.</div>
+    </div>
+
+    <div class="panel">
+      <h4>Upgrades</h4>
+      <div class="row" style="margin-bottom:8px">
+        <button id="buyWaterCan">Buy Better Watering Can (cost 150)</button>
+      </div>
+      <div class="muted">Watering can increases water efficiency (reduces water cost when using water action).</div>
+    </div>
+
+    <div class="panel">
+      <h4>Selected Tile</h4>
+      <div id="tileInfo" class="small">Click a tile to see details.</div>
+    </div>
+
+    <div class="panel">
+      <h4>Tips</h4>
+      <div class="small">
+        - Different seeds grow at different speeds & pay differently.<br>
+        - Keep plants watered each tick so they progress.<br>
+        - Fertilize to give +growth% for a short time.<br>
+      </div>
+    </div>
+
+    <footer>Made for you — Mini Grow-a-Garden</footer>
+  </div>
+</div>
+
+<script>
+(() => {
+  // Canvas + grid
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const TILE = 56; // tile size
+  const COLS = 12; // grid columns
+  const ROWS = 8;  // grid rows
+  const GRID_X = 8, GRID_Y = 8;
+  const WIDTH = COLS * TILE;
+  const HEIGHT = ROWS * TILE;
+
+  // game state
+  let coins = 50;
+  let waterUses = 5; // water actions available
+  let waterCanLevel = 1; // upgrade reduces water cost
+  let placingSeedKey = null; // selected seed to plant
+  let selectedTile = null; // {r,c}
+  let running = false;
+
+  // define seed types
+  const SEEDS = {
+    carrot: { name:'Carrot', color:'#ffb86b', cost:5, growTime:12, sell:12, needsWater:true },
+    tomato: { name:'Tomato', color:'#ff6b6b', cost:10, growTime:20, sell:28, needsWater:true },
+    pumpkin:{ name:'Pumpkin', color:'#ff9fb3', cost:18, growTime:36, sell:60, needsWater:true },
+    lettuce:{ name:'Lettuce', color:'#b2ff9e', cost:7, growTime:14, sell:16, needsWater:true }
+  };
+
+  // grid tiles: null or plant object
+  // plant: {seedKey, age, stage, water, fertilizerTimer, plantedAtTick, pausedDeadFlag}
+  const grid = [];
+  for(let r=0;r<ROWS;r++){
+    grid[r] = [];
+    for(let c=0;c<COLS;c++){
+      grid[r][c] = { plant: null };
+    }
+  }
+
+  // ticks & time
+  let last = performance.now();
+  let tickTimer = 0;
+  let tickInterval = 1000; // 1 second per tick
+  let totalTicks = 0;
+
+  // pests: spawn occasionally, eat plant progress
+  const pests = []; // {x,y,life,progress}
+
+  // UI elements
+  const coinsEl = document.getElementById('coins');
+  const seedListEl = document.getElementById('seedList');
+  const waterBtn = document.getElementById('waterBtn');
+  const waterLeftEl = document.getElementById('waterLeft');
+  const fertBtn = document.getElementById('fertBtn');
+  const harvestBtn = document.getElementById('harvestBtn');
+  const tileInfoEl = document.getElementById('tileInfo');
+  const startBtn = document.getElementById('startTicks');
+  const buyWaterCanBtn = document.getElementById('buyWaterCan');
+
+  // init seed list UI
+  function buildSeedUI(){
+    seedListEl.innerHTML = '';
+    Object.entries(SEEDS).forEach(([key, s])=>{
+      const div = document.createElement('div');
+      div.className = 'seedBtn';
+      div.style.justifyContent = 'space-between';
+      div.innerHTML = `<div style="display:flex;gap:8px;align-items:center"><div style="width:18px;height:18px;border-radius:4px;background:${s.color}"></div><div><b>${s.name}</b><div class="small">Cost ${s.cost} • Price ${s.sell}</div></div></div><div style="display:flex;gap:8px"><button data-key="${key}">Buy</button></div>`;
+      seedListEl.appendChild(div);
+
+      div.querySelector('button').onclick = () => {
+        // buy a seed: put into "hand" to plant
+        if (coins >= s.cost) {
+          coins -= s.cost;
+          placingSeedKey = key;
+          updateUI();
+          // highlight selected
+          document.querySelectorAll('.seedBtn').forEach(b=>b.classList.remove('selected'));
+          div.classList.add('selected');
+        } else {
+          alert('Not enough coins to buy that seed.');
+        }
+      };
+    });
+  }
+
+  buildSeedUI();
+
+  // helper: in-grid coords
+  function tileAt(x,y){
+    const c = Math.floor(x / TILE);
+    const r = Math.floor(y / TILE);
+    if(r<0||r>=ROWS||c<0||c>=COLS) return null;
+    return {r,c};
+  }
+
+  // planting
+  canvas.addEventListener('click',(ev)=>{
+    const rect = canvas.getBoundingClientRect();
+    const mx = ev.clientX - rect.left;
+    const my = ev.clientY - rect.top;
+    const t = tileAt(mx,my);
+    if(!t) return;
+    // if clicked on existing plant -> select
+    if(grid[t.r][t.c].plant){
+      selectedTile = {r:t.r,c:t.c};
+      updateSelectedInfo();
+      return;
+    }
+    // planting
+    if(placingSeedKey){
+      grid[t.r][t.c].plant = {
+        seedKey: placingSeedKey,
+        age: 0,        // seconds of progress
+        stage: 0,      // 0 seed -> 3 mature
+        watered: 0,    // water stored
+        fertilizer: 0, // ticks left of speed boost
+        plantedTick: totalTicks,
+        dead:false
+      };
+      placingSeedKey = null;
+      document.querySelectorAll('.seedBtn').forEach(b=>b.classList.remove('selected'));
+      selectedTile = {r:t.r,c:t.c};
+      updateSelectedInfo();
+      updateUI();
+    } else {
+      // empty tile & no seed selected => deselect
+      selectedTile = null;
+      updateSelectedInfo();
+    }
+  });
+
+  // actions
+  waterBtn.addEventListener('click',()=>{
+    if(!selectedTile) return alert('Select a planted tile first.');
+    const tile = grid[selectedTile.r][selectedTile.c];
+    if(!tile.plant) return alert('No plant there.');
+    const plant = tile.plant;
+    const cost = Math.max(1, 1 / waterCanLevel); // water cost fractional allowed
+    if(waterUses < cost) return alert('Not enough water uses.');
+    waterUses -= cost;
+    plant.watered += 1;
+    updateUI();
+  });
+
+  fertBtn.addEventListener('click',()=>{
+    if(!selectedTile) return alert('Select a planted tile first.');
+    const tile = grid[selectedTile.r][selectedTile.c];
+    if(!tile.plant) return alert('No plant there.');
+    const plant = tile.plant;
+    if(plant.fertilizer > 0) return alert('Already fertilized.');
+    plant.fertilizer = 6; // seconds of boost
+    updateSelectedInfo();
+  });
+
+  harvestBtn.addEventListener('click',()=>{
+    if(!selectedTile) return alert('Select a planted tile first.');
+    const tile = grid[selectedTile.r][selectedTile.c];
+    if(!tile.plant) return alert('No plant there.');
+    const plant = tile.plant;
+    const seed = SEEDS[plant.seedKey];
+    // mature at stage 3
+    if(plant.stage >= 3){
+      coins += seed.sell;
+      tile.plant = null;
+      selectedTile = null;
+      updateUI();
+    } else {
+      alert('Not ready to harvest.');
+    }
+  });
+
+  buyWaterCanBtn.addEventListener('click',()=>{
+    if(coins >= 150 && waterCanLevel === 1){
+      coins -= 150; waterCanLevel = 2; updateUI();
+      buyWaterCanBtn.disabled = true;
+      buyWaterCanBtn.textContent = 'Owned';
+    } else {
+      alert('Not enough coins or already owned.');
+    }
+  });
+
+  startBtn.addEventListener('click',()=>{
+    running = !running;
+    startBtn.textContent = running ? 'Pause' : 'Start';
+  });
+
+  // update UI
+  function updateUI(){
+    coinsEl.textContent = Math.floor(coins);
+    waterLeftEl.textContent = Math.max(0, Math.floor(waterUses));
+    // tile info
+    updateSelectedInfo();
+  }
+
+  function updateSelectedInfo(){
+    if(!selectedTile){ tileInfoEl.textContent = 'Click a tile to see details.'; return; }
+    const tile = grid[selectedTile.r][selectedTile.c];
+    if(!tile.plant){ tileInfoEl.textContent = 'Empty.'; return; }
+    const p = tile.plant;
+    const seed = SEEDS[p.seedKey];
+    tileInfoEl.innerHTML = `
+      <div><b>${seed.name}</b> - Stage ${p.stage>=3?'Mature':p.stage}</div>
+      <div class="small">Age: ${Math.floor(p.age)}s / ${seed.growTime}s</div>
+      <div class="small">Watered: ${p.watered}</div>
+      <div class="small">Fertilizer: ${p.fertilizer > 0 ? p.fertilizer+'s left' : 'none'}</div>
+    `;
+  }
+
+  // tick logic: progression each second
+  function tick(){
+    totalTicks++;
+    // randomly spawn pests occasionally
+    if(Math.random() < 0.06){
+      const pr = Math.floor(Math.random()*ROWS);
+      const pc = Math.floor(Math.random()*COLS);
+      pests.push({r: pr, c: pc, life: 6});
+    }
+
+    // grow each plant if conditions met
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const cell = grid[r][c];
+        if(!cell.plant) continue;
+        const plant = cell.plant;
+        if(plant.dead) continue;
+        const seed = SEEDS[plant.seedKey];
+
+        // pest check: if pest on tile, reduce progress
+        const pestAt = pests.find(p=>p.r===r && p.c===c);
+        if(pestAt){
+          // pests reduce growth progress and may eat water
+          plant.age = Math.max(0, plant.age - 0.6);
+          plant.watered = Math.max(0, plant.watered - 0.5);
+          pestAt.life--;
+        } else {
+          // normal growth: needs water each tick to progress, otherwise stagnate
+          let growthIncrement = 1; // base seconds per tick
+          if(seed.needsWater){
+            if(plant.watered >= 1){
+              growthIncrement = 1 + (plant.fertilizer ? 0.7 : 0); // fertilizer speeds growth
+              plant.watered = Math.max(0, plant.watered - (0.5)); // consumption
+            } else {
+              growthIncrement = 0; // no growth without water
+            }
+          }
+          plant.age += growthIncrement;
+          if(plant.fertilizer > 0) plant.fertilizer = Math.max(0, plant.fertilizer - 1);
+        }
+
+        // update stage using proportion of growTime
+        const progress = plant.age / seed.growTime;
+        const newStage = Math.min(3, Math.floor(progress * 4)); // 0..3
+        plant.stage = newStage;
+
+        // if somehow negative or too old, cap
+        if(plant.age > seed.growTime * 1.5) plant.age = seed.growTime * 1.5;
+      }
+    }
+
+    // cleanup pests
+    for(let i=pests.length-1;i>=0;i--){
+      if(pests[i].life <= 0) pests.splice(i,1);
+    }
+
+    // small passive water recharge
+    if(totalTicks % 8 === 0) waterUses = Math.min(10 + (waterCanLevel-1)*5, waterUses + 1);
+
+    updateUI();
+  }
+
+  // drawing
+  function draw(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    // background
+    ctx.fillStyle = '#5c8';
+    ctx.fillRect(0,0,WIDTH,HEIGHT);
+
+    // draw grid tiles
+    for(let r=0;r<ROWS;r++){
+      for(let c=0;c<COLS;c++){
+        const x = c * TILE;
+        const y = r * TILE;
+        // soil base
+        ctx.fillStyle = '#6b4';
+        ctx.fillRect(x+2, y+2, TILE-4, TILE-4);
+        // draw tiling lines
+        ctx.strokeStyle = 'rgba(0,0,0,0.15)'; ctx.strokeRect(x, y, TILE, TILE);
+        // if selected tile, highlight
+        if(selectedTile && selectedTile.r===r && selectedTile.c===c){
+          ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 3;
+          ctx.strokeRect(x+4, y+4, TILE-8, TILE-8);
+          ctx.lineWidth = 1;
+        }
+
+        // plant draw
+        const cell = grid[r][c];
+        if(cell.plant){
+          const p = cell.plant;
+          const seed = SEEDS[p.seedKey];
+          // stage visuals
+          const centerX = x + TILE/2;
+          const centerY = y + TILE/2 + 6;
+          // draw stem/leaf
+          ctx.fillStyle = seed.color;
+          const size = 8 + p.stage*6 + Math.min(10, p.age/3);
+          ctx.beginPath(); ctx.ellipse(centerX, centerY, size, size*0.6, 0, 0, Math.PI*2); ctx.fill();
+          // overlay small progress meter
+          const w = TILE - 12;
+          const prog = Math.min(1, p.age / SEEDS[p.seedKey].growTime);
+          ctx.fillStyle = 'rgba(0,0,0,0.35)';
+          ctx.fillRect(x + 6, y + TILE - 12, w, 6);
+          ctx.fillStyle = 'rgba(75,255,158,0.9)';
+          ctx.fillRect(x + 6, y + TILE - 12, w * prog, 6);
+          // fertilizer glow
+          if(p.fertilizer > 0){
+            ctx.strokeStyle = 'rgba(255,240,120,0.6)'; ctx.beginPath(); ctx.ellipse(centerX, centerY, size+6, size*0.8+6, 0, 0, Math.PI*2); ctx.stroke();
+          }
+        }
+      }
+    }
+
+    // draw pests as small bugs
+    pests.forEach(p=>{
+      const x = p.c * TILE + TILE/2;
+      const y = p.r * TILE + TILE/2;
+      ctx.fillStyle = '#222';
+      ctx.beginPath(); ctx.ellipse(x, y, 6, 4, 0, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#f55'; ctx.fillRect(x-6, y-10, 12*(p.life/6), 3);
+    });
+
+    // draw HUD overlays
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.fillRect(WIDTH,0, canvas.width - WIDTH, canvas.height);
+
+  }
+
+  // main loop
+  function loop(now){
+    const dt = now - last;
+    last = now;
+    if(running){
+      tickTimer += dt;
+      while(tickTimer >= tickInterval){
+        tickTimer -= tickInterval;
+        tick();
+      }
+    }
+    draw();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  // initial UI update
+  updateUI();
+
+  // keyboard shortcuts
+  window.addEventListener('keydown', e=>{
+    if(e.key === 'h') {
+      // harvest all mature
+      let gained = 0;
+      for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+        const cell = grid[r][c];
+        if(cell.plant && cell.plant.stage >= 3){
+          const seed = SEEDS[cell.plant.seedKey];
+          gained += seed.sell;
+          grid[r][c].plant = null;
+        }
+      }
+      if(gained>0){ coins += gained; updateUI(); alert('Harvested all mature plants for ' + gained + ' coins'); }
+    }
+  });
+
+})();
+</script>
+</body>
+</html>
